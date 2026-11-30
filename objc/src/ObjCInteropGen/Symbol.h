@@ -1052,6 +1052,12 @@ public:
     void rename_uniquely_to(std::string new_base_name, const TypeDeclarationSymbol& owner);
 
     /**
+     * Rename the symbol of member method ensuring its name uniqueness.
+     * Consider methods signatures to avoid redundant '_' for methods with the same signature when renames.
+     */
+    void rename_method_uniquely_to(std::string new_base_name, const TypeDeclarationSymbol& owner);
+
+    /**
      * If the current name conflicts with the name of any member of 'owner' or one
      * of its base classes/interfaces, mangle the name to make it unique.
      */

@@ -56,6 +56,11 @@ static void replace_instancetype(TypeDeclarationSymbol& decl)
     }
 }
 
+static void resolve_method_static_instance_clash(NonTypeSymbol& method, const TypeDeclarationSymbol& owner)
+{
+    method.rename_method_uniquely_to(method.name() + (method.is_static() ? "Static" : "Instance"), owner);
+}
+
 static void resolve_static_instance_clash(NonTypeSymbol& method, const TypeDeclarationSymbol& owner)
 {
     method.rename_uniquely_to(method.name() + (method.is_static() ? "Static" : "Instance"), owner);
@@ -217,7 +222,7 @@ void ClashingState::resolve_static_with_instance_methods(TypeDeclarationSymbol& 
         if (pair.clashes()) {
             auto& static_member = *pair.get_static();
             assert(static_member.name() == pair.get_instance()->name());
-            resolve_static_instance_clash(static_member, decl);
+            resolve_method_static_instance_clash(static_member, decl);
             pair.set_resolved();
         }
     }

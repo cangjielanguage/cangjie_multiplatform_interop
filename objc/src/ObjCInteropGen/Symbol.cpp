@@ -1352,6 +1352,43 @@ void NonTypeSymbol::make_name_unique(const TypeDeclarationSymbol& owner)
     }
 }
 
+[[nodiscard]] static bool has_unique_method_name(
+    const NonTypeSymbol& member, const TypeDeclarationSymbol& owner) noexcept;
+
+[[nodiscard]] static bool has_unique_method_name_against_bases(
+    const NonTypeSymbol& member, const TypeDeclarationSymbol& owner) noexcept
+{
+    const auto* base_class = owner.base_class();
+    if (base_class && !has_unique_method_name(member, *base_class)) {
+        return false;
+    }
+    auto base_protocols = owner.base_protocols();
+    return std::none_of(base_protocols.begin(), base_protocols.end(),
+        [&member](const auto& base_protocol) { return !has_unique_method_name(member, base_protocol); });
+}
+
+[[nodiscard]] static bool has_unique_method_name(
+    const NonTypeSymbol& member, const TypeDeclarationSymbol& owner) noexcept
+{
+    auto members = owner.members();
+    const auto& name = member.name();
+    return std::none_of(members.begin(), members.end(),
+               [&member, &name](const auto& m) {
+                   return &m != &member && !m.is_hidden() && m.name() == name && same_cj_signature(m, member);
+               }) &&
+        has_unique_method_name_against_bases(member, owner);
+}
+
+void NonTypeSymbol::rename_method_uniquely_to(std::string new_base_name, const TypeDeclarationSymbol& owner)
+{
+    for (;; new_base_name = name() + '_') {
+        rename(std::move(new_base_name));
+        if (has_unique_method_name(*this, owner)) {
+            break;
+        }
+    }
+}
+
 bool NonTypeSymbol::is_ctype() const noexcept
 {
     return std::all_of(parameters_.begin(), parameters_.end(), [](const auto& p) { return p.type().is_ctype(); }) &&
