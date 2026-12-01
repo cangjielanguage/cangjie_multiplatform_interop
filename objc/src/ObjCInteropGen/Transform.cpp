@@ -649,8 +649,8 @@ static void resolve_type_clashes(TypeDeclarationSymbol& decl)
     // Collect and resolve decl members clashes
     std::unordered_map<std::string_view, ClashingState> clashing_state_map = fill_clashing_state(decl);
 
-    for (auto& [name, quintuple] : clashing_state_map) {
-        quintuple.resolve_decl_clashes(decl);
+    for (auto& [name, state] : clashing_state_map) {
+        state.resolve_decl_clashes(decl);
     }
 }
 

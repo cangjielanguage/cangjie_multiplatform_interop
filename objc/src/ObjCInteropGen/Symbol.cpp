@@ -1370,11 +1370,13 @@ void NonTypeSymbol::make_name_unique(const TypeDeclarationSymbol& owner)
 [[nodiscard]] static bool has_unique_method_name(
     const NonTypeSymbol& member, const TypeDeclarationSymbol& owner) noexcept
 {
+    assert(member.is_member_method());
     auto members = owner.members();
     const auto& name = member.name();
     return std::none_of(members.begin(), members.end(),
                [&member, &name](const auto& m) {
-                   return &m != &member && !m.is_hidden() && m.name() == name && same_cj_signature(m, member);
+                   return &m != &member && !m.is_hidden() && m.name() == name &&
+                       (!m.is_member_method() || same_cj_signature(m, member));
                }) &&
         has_unique_method_name_against_bases(member, owner);
 }
