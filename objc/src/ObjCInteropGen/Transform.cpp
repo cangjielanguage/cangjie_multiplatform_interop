@@ -101,7 +101,7 @@ static void resolve_prop_ivar_clash(NonTypeSymbol& member, const TypeDeclaration
 
 struct StaticInstancePair {
 public:
-    StaticInstancePair() noexcept : static_(nullptr), instance_(nullptr), resolved(false)
+    StaticInstancePair() noexcept : static_(nullptr), instance_(nullptr)
     {
     }
 
@@ -122,20 +122,9 @@ public:
         return instance_;
     }
 
-    [[nodiscard]] bool clash_resolved() const noexcept
-    {
-        return resolved;
-    }
-
-    void set_resolved() noexcept
-    {
-        resolved = true;
-    }
-
 private:
     NonTypeSymbol* static_;
     const NonTypeSymbol* instance_;
-    bool resolved;
 };
 
 void StaticInstancePair::add(NonTypeSymbol& member) noexcept
@@ -151,7 +140,8 @@ void StaticInstancePair::add(NonTypeSymbol& member) noexcept
 
 class ClashingState {
 public:
-    ClashingState() noexcept : ivar_(nullptr), prop_(nullptr), static_prop_(nullptr)
+    ClashingState() noexcept
+        : ivar_(nullptr), prop_(nullptr), static_prop_(nullptr), all_instance(true), all_static(true)
     {
     }
     void resolve_decl_clashes(TypeDeclarationSymbol& decl);
@@ -187,6 +177,8 @@ private:
     NonTypeSymbol* prop_;
     NonTypeSymbol* static_prop_;
     std::unordered_map<std::string_view, StaticInstancePair> static_instance_map;
+    bool all_instance;
+    bool all_static;
 };
 
 void ClashingState::add(NonTypeSymbol& member)
@@ -197,6 +189,9 @@ void ClashingState::add(NonTypeSymbol& member)
 
     if (member.is_member_method()) {
         static_instance_map[member.selector()].add(member);
+
+        all_static = all_static && member.is_static();
+        all_instance = all_instance && !member.is_static();
         return;
     }
 
@@ -218,12 +213,13 @@ void ClashingState::add(NonTypeSymbol& member)
 
 void ClashingState::resolve_static_with_instance_methods(TypeDeclarationSymbol& decl)
 {
+    if (all_instance || all_static) {
+        return;
+    }
     for (auto& [selector, pair] : static_instance_map) {
-        if (pair.clashes()) {
+        if (pair.get_static()) {
             auto& static_member = *pair.get_static();
-            assert(static_member.name() == pair.get_instance()->name());
             resolve_method_static_instance_clash(static_member, decl);
-            pair.set_resolved();
         }
     }
 }
@@ -233,18 +229,13 @@ void ClashingState::resolve_property_with_static_method(TypeDeclarationSymbol& d
     if (!get_prop()) {
         return;
     }
-    // If static-instance conflict was resolved during previous 'resolve_static_with_instance_methods' step
-    // Such static method has already been renamed with suffix 'Static'
-    for (const auto& [selector, pair] : static_instance_map) {
-        if (pair.clashes() || pair.clash_resolved() || pair.get_instance()) {
-            continue;
-        }
-        if (pair.get_static() && pair.get_static()->name() == get_prop()->name()) {
-            auto& static_member = *pair.get_static();
-            resolve_static_instance_clash(static_member, decl);
-            if (get_static_prop() && get_static_prop()->name() == get_prop()->name()) {
-                auto& static_prop = *get_static_prop();
-                resolve_static_prop_instance_clash(static_prop, decl);
+    // If !all_static and static_instance_map is not empty then all static methods
+    // Have been already renamed with suffix 'Static' on 'resolve_static_with_instance_methods' step
+    if (all_static) {
+        for (auto& [selector, pair] : static_instance_map) {
+            if (pair.get_static()) {
+                auto& static_member = *pair.get_static();
+                resolve_method_static_instance_clash(static_member, decl);
             }
         }
     }
@@ -254,26 +245,41 @@ void ClashingState::resolve_static_property_with_members(TypeDeclarationSymbol& 
 {
     if (get_static_prop()) {
         auto& static_prop = *get_static_prop();
-        for (const auto& [selector, pair] : static_instance_map) {
-            if (pair.clashes()) {
-                continue;
+
+        if (static_instance_map.empty()) {
+            if (get_prop() && static_prop.name() == get_prop()->name()) {
+                resolve_static_instance_clash(static_prop, decl);
             }
-            if (pair.get_instance() && pair.get_instance()->name() == static_prop.name()) {
-                if (pair.get_static() && pair.clash_resolved()) {
-                    resolve_static_prop_instance_clash(static_prop, decl);
-                } else if (get_prop() && static_prop.name() == get_prop()->name()) {
-                    resolve_static_prop_instance_clash(static_prop, decl);
-                } else {
-                    resolve_static_instance_clash(static_prop, decl);
-                }
-                return;
-            } else if (pair.get_static() && pair.get_static()->name() == static_prop.name()) {
-                resolve_prop_instance_clash(static_prop, decl);
+            return;
+        }
+
+        if (all_static || all_instance) {
+            // If get_prop() and all_static then all static methods are renamed on step
+            // resolve_property_with_static_method or earlier with suffix 'Static'
+            if (get_prop() && static_prop.name() == get_prop()->name()) {
+                resolve_static_prop_instance_clash(static_prop, decl);
                 return;
             }
         }
-        if (get_prop() && static_prop.name() == get_prop()->name()) {
+        if (all_static) {
+            resolve_prop_instance_clash(static_prop, decl);
+            return;
+        }
+        if (all_instance) {
             resolve_static_instance_clash(static_prop, decl);
+            return;
+        }
+
+        for (const auto& [selector, pair] : static_instance_map) {
+            if ((pair.get_instance() && pair.get_instance()->name() == static_prop.name()) ||
+                (pair.get_static() && pair.get_static()->name() == static_prop.name())) {
+                if (get_prop() && static_prop.name() == get_prop()->name()) {
+                    resolve_static_prop_instance_clash(static_prop, decl);
+                } else {
+                    resolve_prop_instance_clash(static_prop, decl);
+                }
+                return;
+            }
         }
     }
 }
