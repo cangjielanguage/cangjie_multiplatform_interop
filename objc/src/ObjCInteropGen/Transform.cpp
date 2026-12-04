@@ -56,9 +56,25 @@ static void replace_instancetype(TypeDeclarationSymbol& decl)
     }
 }
 
+static void resolve_method_static_instance_clash(NonTypeSymbol& method, const TypeDeclarationSymbol& owner)
+{
+    method.rename_method_uniquely_to(method.name() + (method.is_static() ? "Static" : "Instance"), owner);
+}
+
 static void resolve_static_instance_clash(NonTypeSymbol& method, const TypeDeclarationSymbol& owner)
 {
     method.rename_uniquely_to(method.name() + (method.is_static() ? "Static" : "Instance"), owner);
+}
+
+static void resolve_prop_instance_clash(NonTypeSymbol& prop, const TypeDeclarationSymbol& owner)
+{
+    prop.rename_uniquely_to(prop.name() + "Prop", owner);
+}
+
+static void resolve_static_prop_instance_clash(NonTypeSymbol& prop, const TypeDeclarationSymbol& owner)
+{
+    assert(prop.is_static());
+    prop.rename_uniquely_to(prop.name() + "StaticProp", owner);
 }
 
 constexpr auto rename_suffix = "_"sv;
@@ -85,6 +101,10 @@ static void resolve_prop_ivar_clash(NonTypeSymbol& member, const TypeDeclaration
 
 struct StaticInstancePair {
 public:
+    StaticInstancePair() noexcept : static_(nullptr), instance_(nullptr)
+    {
+    }
+
     void add(NonTypeSymbol& type) noexcept;
 
     [[nodiscard]] bool clashes() const noexcept
@@ -107,44 +127,6 @@ private:
     const NonTypeSymbol* instance_;
 };
 
-class PropIVarPair {
-public:
-    void add_prop(NonTypeSymbol& prop) noexcept;
-    void add_ivar(NonTypeSymbol& ivar) noexcept;
-
-    [[nodiscard]] bool both() const noexcept
-    {
-        return prop_ && ivar_;
-    }
-
-    [[nodiscard]] NonTypeSymbol* get_prop() const noexcept
-    {
-        return prop_;
-    }
-
-    [[nodiscard]] NonTypeSymbol* get_ivar() const noexcept
-    {
-        return ivar_;
-    }
-
-private:
-    NonTypeSymbol* prop_;
-    NonTypeSymbol* ivar_;
-};
-
-void PropIVarPair::add_prop(NonTypeSymbol& prop) noexcept
-{
-    assert(prop.is_property());
-    assert(!prop_ && "Cannot be multiple properties with the same name");
-    prop_ = &prop;
-}
-
-void PropIVarPair::add_ivar(NonTypeSymbol& ivar) noexcept
-{
-    assert(!ivar_ && "Cannot be multiple instance variables with the same name");
-    ivar_ = &ivar;
-}
-
 void StaticInstancePair::add(NonTypeSymbol& member) noexcept
 {
     if (member.is_static()) {
@@ -154,6 +136,175 @@ void StaticInstancePair::add(NonTypeSymbol& member) noexcept
         assert(!instance_ && "Cannot be multiple instance members with the same name");
         instance_ = &member;
     }
+}
+
+class ClashingState {
+public:
+    ClashingState() noexcept
+        : ivar_(nullptr), prop_(nullptr), static_prop_(nullptr), all_instance(true), all_static(true)
+    {
+    }
+    void resolve_decl_clashes(TypeDeclarationSymbol& decl);
+    void add(NonTypeSymbol& type);
+
+private:
+    [[nodiscard]] bool both_prop_and_ivar() const noexcept
+    {
+        return prop_ && ivar_;
+    }
+
+    [[nodiscard]] NonTypeSymbol* get_ivar() const noexcept
+    {
+        return ivar_;
+    }
+
+    [[nodiscard]] NonTypeSymbol* get_prop() const noexcept
+    {
+        return prop_;
+    }
+
+    [[nodiscard]] NonTypeSymbol* get_static_prop() const noexcept
+    {
+        return static_prop_;
+    }
+
+    void resolve_static_with_instance_methods(TypeDeclarationSymbol& decl);
+    void resolve_property_with_static_method(TypeDeclarationSymbol& decl);
+    void resolve_static_property_with_members(TypeDeclarationSymbol& decl);
+    void resolve_property_with_instance_method(TypeDeclarationSymbol& decl);
+
+    NonTypeSymbol* ivar_;
+    NonTypeSymbol* prop_;
+    NonTypeSymbol* static_prop_;
+    std::unordered_map<std::string_view, StaticInstancePair> static_instance_map;
+    bool all_instance;
+    bool all_static;
+};
+
+void ClashingState::add(NonTypeSymbol& member)
+{
+    if (member.is_hidden()) {
+        return;
+    }
+
+    if (member.is_member_method()) {
+        static_instance_map[member.selector()].add(member);
+
+        all_static = all_static && member.is_static();
+        all_instance = all_instance && !member.is_static();
+        return;
+    }
+
+    if (member.is_static()) {
+        if (member.is_property()) {
+            assert(!static_prop_ && "Cannot be multiple static properties with the same name");
+            static_prop_ = &member;
+        }
+    } else {
+        if (member.is_property()) {
+            assert(!prop_ && "Cannot be multiple properties with the same name");
+            prop_ = &member;
+        } else if (member.is_instance_variable()) {
+            assert(!ivar_ && "Cannot be multiple instance variables with the same name");
+            ivar_ = &member;
+        }
+    }
+}
+
+void ClashingState::resolve_static_with_instance_methods(TypeDeclarationSymbol& decl)
+{
+    if (all_instance || all_static) {
+        return;
+    }
+    for (auto& [selector, pair] : static_instance_map) {
+        if (pair.get_static()) {
+            auto& static_member = *pair.get_static();
+            resolve_method_static_instance_clash(static_member, decl);
+        }
+    }
+}
+
+void ClashingState::resolve_property_with_static_method(TypeDeclarationSymbol& decl)
+{
+    if (!get_prop()) {
+        return;
+    }
+    // If !all_static and static_instance_map is not empty then all static methods
+    // Have been already renamed with suffix 'Static' on 'resolve_static_with_instance_methods' step
+    if (all_static) {
+        for (auto& [selector, pair] : static_instance_map) {
+            if (pair.get_static()) {
+                auto& static_member = *pair.get_static();
+                resolve_method_static_instance_clash(static_member, decl);
+            }
+        }
+    }
+}
+
+void ClashingState::resolve_static_property_with_members(TypeDeclarationSymbol& decl)
+{
+    if (get_static_prop()) {
+        auto& static_prop = *get_static_prop();
+
+        if (static_instance_map.empty()) {
+            if (get_prop() && static_prop.name() == get_prop()->name()) {
+                resolve_static_instance_clash(static_prop, decl);
+            }
+            return;
+        }
+
+        if (all_static || all_instance) {
+            // If get_prop() and all_static then all static methods are renamed on step
+            // resolve_property_with_static_method or earlier with suffix 'Static'
+            if (get_prop() && static_prop.name() == get_prop()->name()) {
+                resolve_static_prop_instance_clash(static_prop, decl);
+                return;
+            }
+        }
+        if (all_static) {
+            resolve_prop_instance_clash(static_prop, decl);
+            return;
+        }
+        if (all_instance) {
+            resolve_static_instance_clash(static_prop, decl);
+            return;
+        }
+
+        for (const auto& [selector, pair] : static_instance_map) {
+            if ((pair.get_instance() && pair.get_instance()->name() == static_prop.name()) ||
+                (pair.get_static() && pair.get_static()->name() == static_prop.name())) {
+                if (get_prop() && static_prop.name() == get_prop()->name()) {
+                    resolve_static_prop_instance_clash(static_prop, decl);
+                } else {
+                    resolve_prop_instance_clash(static_prop, decl);
+                }
+                return;
+            }
+        }
+    }
+}
+
+void ClashingState::resolve_property_with_instance_method(TypeDeclarationSymbol& decl)
+{
+    if (get_prop()) {
+        auto& prop = *get_prop();
+        for (const auto& [selector, pair] : static_instance_map) {
+            if (!pair.clashes() && pair.get_instance() && pair.get_instance()->name() == prop.name()) {
+                resolve_prop_instance_clash(prop, decl);
+            }
+        }
+    }
+}
+
+void ClashingState::resolve_decl_clashes(TypeDeclarationSymbol& decl)
+{
+    if (both_prop_and_ivar()) {
+        resolve_prop_ivar_clash(*get_ivar(), decl);
+    }
+    resolve_static_with_instance_methods(decl);
+    resolve_property_with_static_method(decl);
+    resolve_static_property_with_members(decl);
+    resolve_property_with_instance_method(decl);
 }
 
 [[nodiscard]] static bool clashes_by_name(const FileLevelSymbol& symbol1, const FileLevelSymbol* symbol2)
@@ -447,6 +598,68 @@ static void fix_horizontal_clashes(TypeDeclarationSymbol& decl) noexcept
     }
 }
 
+static void set_hidden_members_and_resolve_params_clashes(TypeDeclarationSymbol& decl)
+{
+    for (auto& member : decl.members()) {
+        if (member.is_property()) {
+            decl.get_getter(member).set_hidden();
+            if (!member.is_readonly()) {
+                decl.get_setter(member).set_hidden();
+            }
+        }
+        if (member.is_member_method() || member.is_constructor()) {
+            // In Objective-C methods, all parameters have names, but the names can be
+            // non-unique.
+            resolve_parameter_name_clashes(member.parameters());
+        }
+    }
+}
+
+static void resolve_to_string_clashes(TypeDeclarationSymbol& decl)
+{
+    for (auto& member : decl.members()) {
+        if (!member.is_hidden() && (!member.is_member_method() || !member.parameter_count())) {
+            static const std::string to_string = "toString";
+            if (member.name() == to_string) {
+                member.rename_uniquely_to(
+                    (member.is_property() ? member.property_type(decl) : member.return_type()).name() == "NSString"
+                        ? "toNSString"
+                        : to_string + rename_suffix_by_member_kind(member),
+                    decl);
+            }
+        }
+    }
+}
+
+static std::unordered_map<std::string_view, ClashingState> fill_clashing_state(TypeDeclarationSymbol& decl)
+{
+    std::unordered_map<std::string_view, ClashingState> clashing_state_map;
+    for (auto& member : decl.members()) {
+        if (member.is_hidden()) {
+            continue;
+        }
+        clashing_state_map[member.name()].add(member);
+    }
+    return clashing_state_map;
+}
+
+static void resolve_type_clashes(TypeDeclarationSymbol& decl)
+{
+    set_hidden_members_and_resolve_params_clashes(decl);
+
+    // Rename 'toString' members.  The NSObject Cangjie class has a built-in
+    // non-open parameterless method 'toString'.  Members of this name (other than
+    // methods with parameters) will conflict with it.
+    resolve_to_string_clashes(decl);
+
+    // Collect and resolve decl members clashes
+    std::unordered_map<std::string_view, ClashingState> clashing_state_map = fill_clashing_state(decl);
+
+    for (auto& [name, state] : clashing_state_map) {
+        state.resolve_decl_clashes(decl);
+    }
+}
+
 static void transform_type(TypeDeclarationSymbol& decl)
 {
     switch (decl.kind()) {
@@ -490,86 +703,8 @@ static void transform_type(TypeDeclarationSymbol& decl)
             break;
     }
 
-    auto members = decl.members();
-
-    for (auto& member : members) {
-        if (member.is_property()) {
-            decl.get_getter(member).set_hidden();
-            if (!member.is_readonly()) {
-                decl.get_setter(member).set_hidden();
-            }
-        }
-        if (member.is_member_method() || member.is_constructor()) {
-            // In Objective-C methods, all parameters have names, but the names can be
-            // non-unique.
-            resolve_parameter_name_clashes(member.parameters());
-        }
-    }
-
-    // Rename 'toString' members.  The NSObject Cangjie class has a built-in
-    // non-open parameterless method 'toString'.  Members of this name (other than
-    // methods with parameters) will conflict with it.
-    for (auto& member : members) {
-        if (!member.is_hidden() && (!member.is_member_method() || !member.parameter_count())) {
-            static const std::string to_string = "toString";
-            if (member.name() == to_string) {
-                member.rename_uniquely_to(
-                    (member.is_property() ? member.property_type(decl) : member.return_type()).name() == "NSString"
-                        ? "toNSString"
-                        : to_string + rename_suffix_by_member_kind(member),
-                    decl);
-            }
-        }
-    }
-
-    // Resolve static/instance clashes inside 'decl'
-    std::unordered_map<std::string_view, StaticInstancePair> static_instance_map;
-    for (auto& member : members) {
-        if (member.is_property() || member.is_member_method()) {
-            if (!member.is_hidden()) {
-                static_instance_map[member.selector()].add(member);
-            }
-        }
-    }
-    for (const auto& [name, pair] : static_instance_map) {
-        if (pair.clashes()) {
-            auto& static_member = *pair.get_static();
-            assert(static_member.name() == pair.get_instance()->name());
-            resolve_static_instance_clash(static_member, decl);
-        }
-    }
-
-    // Resolve prop/ivar clashes inside 'decl'
-    std::unordered_map<std::string_view, PropIVarPair> prop_ivar_map;
-    for (auto& member : members) {
-        switch (member.kind()) {
-            case NonTypeSymbol::Kind::Property:
-                prop_ivar_map[member.name()].add_prop(member);
-                break;
-            case NonTypeSymbol::Kind::InstanceVariable:
-                prop_ivar_map[member.name()].add_ivar(member);
-                break;
-            default:
-                break;
-        }
-    }
-    for (const auto& [name, prop_ivar] : prop_ivar_map) {
-        if (prop_ivar.both()) {
-            resolve_prop_ivar_clash(*prop_ivar.get_ivar(), decl);
-        }
-    }
-
-    // Resolve prop/method clashes inside 'decl'
-    for (const auto& m1 : members) {
-        if (m1.is_property()) {
-            const auto& name = m1.name();
-            for (auto& m2 : members) {
-                if (m2.is_member_method() && !m2.is_hidden() && m2.name() == name) {
-                    m2.make_name_unique(decl);
-                }
-            }
-        }
-    }
+    // Resolve clashes inside 'decl'
+    resolve_type_clashes(decl);
 }
 
 [[nodiscard]] static bool is_base_of(const TypeDeclarationSymbol& base, const TypeDeclarationSymbol& derived) noexcept
