@@ -516,6 +516,14 @@ protected unsafe func objectGetClass(id: NativeObjCId): NativeObjCClass {
     object_getClass(id)
 }
 
+@Frozen
+/**
+ * Effectively exports Objective-C runtime `objc_retainBlock` function.
+ */
+protected unsafe func objCRetainBlock(value: NativeObjCId): NativeObjCId {
+    objc_retainBlock(value)
+}
+
 /**
  * Returns objc_super* for `id` and `objCClassName`.
  * Note: callee is responsible to free the result ptr.
@@ -713,3 +721,14 @@ foreign func objc_msg_lookup_super(objCSuper: NativeObjCSuperPtr, sel: NativeObj
  * but works directly in runtime without expensive method dispatching
  */
 foreign func objc_alloc(clazz: NativeObjCClass): NativeObjCId
+
+@FastNative
+/**
+ * Precondition: `value` is null or a pointer to a valid block object.
+ *
+ * If `value` is null, this call has no effect.
+ * Otherwise, if the block pointed to by `value` is still on the stack,
+ * it is copied to the heap and the address of the copy is returned.
+ * Otherwise a retain operation is performed on the block exactly as if it had been sent the `retain` message.
+ */
+foreign func objc_retainBlock(value: NativeObjCId): NativeObjCId

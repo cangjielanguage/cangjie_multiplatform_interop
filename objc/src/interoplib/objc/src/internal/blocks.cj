@@ -67,7 +67,7 @@ protected class ObjCLambdaWrapper {
 * default copy callback, read lambda wrapper from registry and increment ref counter
 */
 @C
-protected func cangjieBlockCopy(src: CPointer<NativeBlockABI>, _: CPointer<NativeBlockABI>): Unit {
+protected func cangjieBlockCopy(_: CPointer<NativeBlockABI>, src: CPointer<NativeBlockABI>): Unit {
     unsafe {
         let regid = CPointer<CangjieBlockABI>(src).read().registryId
         getFromRegistryById<ObjCLambdaWrapper>(regid).counter.fetchAdd(1)
@@ -81,9 +81,8 @@ protected func cangjieBlockCopy(src: CPointer<NativeBlockABI>, _: CPointer<Nativ
 protected func cangjieBlockDispose(src: CPointer<NativeBlockABI>): Unit {
     unsafe {
         let regid = CPointer<CangjieBlockABI>(src).read().registryId
-        if (getFromRegistryById<ObjCLambdaWrapper>(regid).counter.fetchSub(1) <= 2) {
+        if (getFromRegistryById<ObjCLambdaWrapper>(regid).counter.fetchSub(1) == 1) {
             removeFromRegistry(regid)
-            LibC.free(src)
         }
     }
 }
@@ -129,7 +128,7 @@ protected func registerCangjieLambdaAsBlock(ref: Any, body: CPointer<CFunc<(CPoi
         let resultStack = CangjieBlockABI(
             base: NativeBlockABI(
                 isa: CPointer<Unit>(_NSConcreteStackBlock),
-                flags: 1 << 27, // required to employ copy/destroy functions, see block ABI
+                flags: 1 << 25, // BLOCK_HAS_COPY_DISPOSE bit. Required to employ copy/destroy functions, see block ABI
                 reserved: 0, // must be zero
                 invoke: body,
                 descriptor: pCangjieBlockDescriptor(inout cangjieBlockDescriptor)
