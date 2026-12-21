@@ -138,7 +138,7 @@ void StaticInstancePair::add(NonTypeSymbol& member) noexcept
     }
 }
 
-enum class ClashResolveKind { None, Hidden, Renamed };
+enum class ClashResolveKind { None, Hidden };
 
 class ClashingState {
 public:
@@ -147,7 +147,7 @@ public:
     {
     }
     ClashResolveKind has_horizontal_clashes(
-        TypeDeclarationSymbol& decl, ClashingState& next_state, TypeDeclarationSymbol& next_decl);
+        TypeDeclarationSymbol& decl, ClashingState& next_state, TypeDeclarationSymbol& next_decl, bool along_protocols);
     void resolve_decl_clashes(TypeDeclarationSymbol& decl);
     void add(NonTypeSymbol& type);
 
@@ -194,11 +194,13 @@ private:
 
     bool has_props_type_clash(
         NonTypeSymbol& prop1, TypeDeclarationSymbol& decl1, NonTypeSymbol& prop2, TypeDeclarationSymbol& decl2);
+    ClashResolveKind has_states_prop_type_clash(
+        TypeDeclarationSymbol& decl, ClashingState& next_state, TypeDeclarationSymbol& next_decl);
     void rename_static_methods(TypeDeclarationSymbol& decl);
-    ClashResolveKind has_horizontal_clash_to_hide(
-        TypeDeclarationSymbol& decl, ClashingState& next_state, TypeDeclarationSymbol& next_decl);
-    ClashResolveKind has_horizontal_clash_to_resolve(
-        TypeDeclarationSymbol& decl, ClashingState& next_state, TypeDeclarationSymbol& next_decl);
+    ClashResolveKind has_clash_class_with_protocol(
+        TypeDeclarationSymbol& decl, ClashingState& base_state, TypeDeclarationSymbol& base_decl);
+    ClashResolveKind has_clash_protocol_with_protocol(
+        TypeDeclarationSymbol& decl, ClashingState& base_state, TypeDeclarationSymbol& base_decl);
 
     NonTypeSymbol* ivar_;
     NonTypeSymbol* prop_;
@@ -345,26 +347,20 @@ bool ClashingState::has_props_type_clash(
     return false;
 }
 
-ClashResolveKind ClashingState::has_horizontal_clash_to_hide(
+ClashResolveKind ClashingState::has_clash_class_with_protocol(
+    TypeDeclarationSymbol& decl, ClashingState& base_state, TypeDeclarationSymbol& base_decl)
+{
+    if (get_ivar()) {
+        if (base_state.has_member_methods() || base_state.get_prop() || base_state.get_static_prop()) {
+            return ClashResolveKind::Hidden;
+        }
+    }
+    return ClashResolveKind::None;
+}
+
+ClashResolveKind ClashingState::has_states_prop_type_clash(
     TypeDeclarationSymbol& decl, ClashingState& next_state, TypeDeclarationSymbol& next_decl)
 {
-    if (get_prop() || get_static_prop()) {
-        if (next_state.has_member_methods() || next_state.get_ivar()) {
-            return ClashResolveKind::Hidden;
-        }
-    }
-    if (get_ivar()) {
-        if (next_state.has_member_methods() || next_state.get_prop() || next_state.get_static_prop()) {
-            return ClashResolveKind::Hidden;
-        }
-    }
-    if (has_member_methods()) {
-        if (next_state.get_static_prop() || next_state.get_prop() || next_state.get_ivar()) {
-            return ClashResolveKind::Hidden;
-        }
-    }
-
-    // Both props but differed with types
     if (get_prop() && next_state.get_prop() &&
         has_props_type_clash(*get_prop(), decl, *next_state.get_prop(), next_decl)) {
         return ClashResolveKind::Hidden;
@@ -385,35 +381,36 @@ ClashResolveKind ClashingState::has_horizontal_clash_to_hide(
     return ClashResolveKind::None;
 }
 
-ClashResolveKind ClashingState::has_horizontal_clash_to_resolve(
+ClashResolveKind ClashingState::has_clash_protocol_with_protocol(
     TypeDeclarationSymbol& decl, ClashingState& next_state, TypeDeclarationSymbol& next_decl)
 {
-    // Compare static_instance_maps
-    if (has_member_methods() && next_state.has_member_methods()) {
-        if (get_all_instance() && next_state.get_all_instance()) {
-            return ClashResolveKind::None;
+    if (get_prop() || get_static_prop()) {
+        if (next_state.has_member_methods() || next_state.get_ivar()) {
+            return ClashResolveKind::Hidden;
         }
-        if (get_all_instance() && next_state.get_all_static()) {
-            next_state.rename_static_methods(next_decl);
-            return ClashResolveKind::Renamed;
-        }
-        if (get_all_static() && next_state.get_all_instance()) {
-            rename_static_methods(decl);
-            return ClashResolveKind::Renamed;
-        }
-        // Otherwise the methods will be renamed inside decls
     }
-    return ClashResolveKind::None;
+    if (get_ivar()) {
+        if (next_state.has_member_methods() || next_state.get_prop() || next_state.get_static_prop()) {
+            return ClashResolveKind::Hidden;
+        }
+    }
+    if (has_member_methods()) {
+        if (next_state.get_static_prop() || next_state.get_prop() || next_state.get_ivar()) {
+            return ClashResolveKind::Hidden;
+        }
+    }
+
+    // Both props but differed with types
+    return has_states_prop_type_clash(decl, next_state, next_decl);
 }
 
 ClashResolveKind ClashingState::has_horizontal_clashes(
-    TypeDeclarationSymbol& decl, ClashingState& next_state, TypeDeclarationSymbol& next_decl)
+    TypeDeclarationSymbol& decl, ClashingState& next_state, TypeDeclarationSymbol& next_decl, bool along_protocols)
 {
-    ClashResolveKind clashKind = has_horizontal_clash_to_hide(decl, next_state, next_decl);
-    if (clashKind == ClashResolveKind::Hidden) {
-        return clashKind;
+    if (along_protocols) {
+        return has_clash_protocol_with_protocol(decl, next_state, next_decl);
     }
-    return has_horizontal_clash_to_resolve(decl, next_state, next_decl);
+    return has_clash_class_with_protocol(decl, next_state, next_decl);
 }
 
 static std::unordered_map<std::string_view, ClashingState> fill_clashing_state(TypeDeclarationSymbol& decl)
@@ -672,20 +669,16 @@ static void print_horizontal_conflict_warning(const TypeDeclarationSymbol& clazz
 
 static ClashResolveKind has_horizontal_members_clashes(std::unordered_map<std::string_view, ClashingState> state_map,
     TypeDeclarationSymbol& decl, std::unordered_map<std::string_view, ClashingState> next_state_map,
-    TypeDeclarationSymbol& next_decl)
+    TypeDeclarationSymbol& next_decl, bool along_protocols)
 {
-    ClashResolveKind resolveKind = ClashResolveKind::None;
     for (auto& [name, state] : state_map) {
         auto& next_state = next_state_map[name];
-        ClashResolveKind clashResolveKind = state.has_horizontal_clashes(decl, next_state, next_decl);
+        ClashResolveKind clashResolveKind = state.has_horizontal_clashes(decl, next_state, next_decl, along_protocols);
         if (clashResolveKind == ClashResolveKind::Hidden) {
             return ClashResolveKind::Hidden;
         }
-        if (clashResolveKind == ClashResolveKind::Renamed) {
-            resolveKind = ClashResolveKind::Renamed;
-        }
     }
-    return resolveKind;
+    return ClashResolveKind::None;
 }
 
 using ClashingStateMap = std::unordered_map<std::string_view, ClashingState>;
@@ -704,7 +697,7 @@ static ClashingStateMap get_decl_state(TypeDeclarationSymbol& base_decl, DeclSta
 }
 
 static bool fix_all_horizontal_clashes(
-    TypeDeclarationSymbol& decl, TypeDeclarationSymbol& protocol, DeclStatesMap& decl_states_map)
+    TypeDeclarationSymbol& decl, TypeDeclarationSymbol& protocol, DeclStatesMap& decl_states_map, bool along_protocols)
 {
     if (fix_horizontal_clashes(decl, protocol)) {
         return true;
@@ -713,15 +706,11 @@ static bool fix_all_horizontal_clashes(
     ClashingStateMap decl_state_map = get_decl_state(decl, decl_states_map);
     ClashingStateMap protocol_state_map = get_decl_state(protocol, decl_states_map);
 
-    ClashResolveKind resolveKind = has_horizontal_members_clashes(decl_state_map, decl, protocol_state_map, protocol);
+    ClashResolveKind resolveKind =
+        has_horizontal_members_clashes(decl_state_map, decl, protocol_state_map, protocol, along_protocols);
 
     if (resolveKind == ClashResolveKind::Hidden) {
         return true;
-    }
-    if (resolveKind == ClashResolveKind::Renamed) {
-        // Should rebuild clashing states
-        decl_states_map[decl] = fill_clashing_state(decl);
-        decl_states_map[protocol] = fill_clashing_state(protocol);
     }
     return false;
 }
@@ -743,7 +732,7 @@ static void fix_horizontal_clashes(TypeDeclarationSymbol& decl) noexcept
     DeclStatesMap decl_states_map;
     if (base_class) {
         for (auto& base_protocol : base_protocols) {
-            if (fix_all_horizontal_clashes(*base_class, base_protocol, decl_states_map)) {
+            if (fix_all_horizontal_clashes(*base_class, base_protocol, decl_states_map, false)) {
                 base_protocol.hidden = true;
             }
         }
@@ -757,7 +746,7 @@ static void fix_horizontal_clashes(TypeDeclarationSymbol& decl) noexcept
         }
         for (auto it2 = std::next(it1); it2 != e; ++it2) {
             auto& base_protocol2 = *it2;
-            if (fix_all_horizontal_clashes(base_protocol1, base_protocol2, decl_states_map)) {
+            if (fix_all_horizontal_clashes(base_protocol1, base_protocol2, decl_states_map, true)) {
                 base_protocol2.hidden = true;
             }
         }
