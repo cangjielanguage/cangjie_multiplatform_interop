@@ -6,8 +6,6 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
-elseif (CMAKE_BUILD_TYPE STREQUAL "Debug")
-    set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -fstandalone-debug")
 endif()
 
 add_executable(ObjCInteropGen
@@ -101,6 +99,8 @@ if(UNIX AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     if(NOT APPLE)
         target_link_options(ObjCInteropGen PRIVATE -s -Wl,-z,relro,-z,now,-z,noexecstack)
     endif()
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+    target_compile_options(ObjCInteropGen PRIVATE -fstandalone-debug)
 endif()
 
 if(NOT TOML_DIR)
