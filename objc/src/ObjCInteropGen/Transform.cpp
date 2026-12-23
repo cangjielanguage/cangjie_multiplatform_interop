@@ -148,7 +148,7 @@ public:
     }
     ClashResolveKind has_horizontal_clashes(const TypeDeclarationSymbol& decl, const ClashingState& next_state,
         const TypeDeclarationSymbol& next_decl, const bool along_protocols) const noexcept;
-    void resolve_decl_clashes(TypeDeclarationSymbol& decl);
+    void resolve_decl_clashes(TypeDeclarationSymbol& decl) const;
     void add(NonTypeSymbol& type);
 
 private:
@@ -187,10 +187,10 @@ private:
         return all_static;
     }
 
-    void resolve_static_with_instance_methods(TypeDeclarationSymbol& decl);
-    void resolve_property_with_static_method(TypeDeclarationSymbol& decl);
-    void resolve_static_property_with_members(TypeDeclarationSymbol& decl);
-    void resolve_property_with_instance_method(TypeDeclarationSymbol& decl);
+    void resolve_static_with_instance_methods(TypeDeclarationSymbol& decl) const;
+    void resolve_property_with_static_method(TypeDeclarationSymbol& decl) const;
+    void resolve_static_property_with_members(TypeDeclarationSymbol& decl) const;
+    void resolve_property_with_instance_method(TypeDeclarationSymbol& decl) const;
 
     bool has_props_type_clash(const NonTypeSymbol& prop1, const TypeDeclarationSymbol& decl1,
         const NonTypeSymbol& prop2, const TypeDeclarationSymbol& decl2) const noexcept;
@@ -250,7 +250,7 @@ void ClashingState::rename_static_methods(const TypeDeclarationSymbol& decl) con
     }
 }
 
-void ClashingState::resolve_static_with_instance_methods(TypeDeclarationSymbol& decl)
+void ClashingState::resolve_static_with_instance_methods(TypeDeclarationSymbol& decl) const
 {
     if (all_instance || all_static) {
         return;
@@ -258,7 +258,7 @@ void ClashingState::resolve_static_with_instance_methods(TypeDeclarationSymbol& 
     rename_static_methods(decl);
 }
 
-void ClashingState::resolve_property_with_static_method(TypeDeclarationSymbol& decl)
+void ClashingState::resolve_property_with_static_method(TypeDeclarationSymbol& decl) const
 {
     if (!get_prop()) {
         return;
@@ -270,7 +270,7 @@ void ClashingState::resolve_property_with_static_method(TypeDeclarationSymbol& d
     }
 }
 
-void ClashingState::resolve_static_property_with_members(TypeDeclarationSymbol& decl)
+void ClashingState::resolve_static_property_with_members(TypeDeclarationSymbol& decl) const
 {
     if (get_static_prop()) {
         auto& static_prop = *get_static_prop();
@@ -313,7 +313,7 @@ void ClashingState::resolve_static_property_with_members(TypeDeclarationSymbol& 
     }
 }
 
-void ClashingState::resolve_property_with_instance_method(TypeDeclarationSymbol& decl)
+void ClashingState::resolve_property_with_instance_method(TypeDeclarationSymbol& decl) const
 {
     if (get_prop()) {
         auto& prop = *get_prop();
@@ -325,7 +325,7 @@ void ClashingState::resolve_property_with_instance_method(TypeDeclarationSymbol&
     }
 }
 
-void ClashingState::resolve_decl_clashes(TypeDeclarationSymbol& decl)
+void ClashingState::resolve_decl_clashes(TypeDeclarationSymbol& decl) const
 {
     if (both_prop_and_ivar()) {
         resolve_prop_ivar_clash(*get_ivar(), decl);
@@ -428,7 +428,7 @@ static ClashingStateMap fill_clashing_state(TypeDeclarationSymbol& decl)
     return clashing_state_map;
 }
 
-[[nodiscard]] static bool clashes_by_name(const FileLevelSymbol& symbol1, const FileLevelSymbol* symbol2)
+[[nodiscard]] static bool clashes_by_name(const FileLevelSymbol& symbol1, const FileLevelSymbol* symbol2) noexcept
 {
     return symbol2 && symbol2->package() == symbol1.package();
 }
@@ -648,9 +648,14 @@ static void print_horizontal_conflict_warning(const TypeDeclarationSymbol& clazz
     return clash;
 }
 
+[[nodiscard]] static bool is_base_of(const TypeDeclarationSymbol& base, const TypeDeclarationSymbol& derived) noexcept;
+
 [[nodiscard]] static bool fix_horizontal_clashes(
     const TypeDeclarationSymbol& decl, const TypeDeclarationSymbol& protocol)
 {
+    if (is_base_of(decl, protocol) || is_base_of(protocol, decl)) {
+        return false;
+    }
     auto clash = false;
     const auto* p_decl = &decl;
     do {
