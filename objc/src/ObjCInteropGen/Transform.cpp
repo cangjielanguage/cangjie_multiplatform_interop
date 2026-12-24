@@ -675,8 +675,19 @@ static void print_horizontal_conflict_warning(const TypeDeclarationSymbol& clazz
     return clash;
 }
 
-static ClashResolveKind has_horizontal_members_clashes(ClashingStateMap state_map, TypeDeclarationSymbol& decl,
-    ClashingStateMap next_state_map, TypeDeclarationSymbol& next_decl, bool along_protocols)
+static void print_horizontal_members_conflict_warning(const TypeDeclarationSymbol& decl,
+    const std::string_view& member_name, const TypeDeclarationSymbol& protocol, bool along_protocols)
+{
+    const auto* input_file = decl.defining_file();
+    assert(input_file);
+    std::cerr << input_file->path().u8string() << ": base protocol `" << protocol.name()
+              << "` is hidden because it has conflicting member `" << member_name << "` in "
+              << (along_protocols ? "protocol `" : "interface `") << decl.name() << "`\n";
+}
+
+static ClashResolveKind has_horizontal_members_clashes(const ClashingStateMap& state_map,
+    const TypeDeclarationSymbol& decl, const ClashingStateMap& next_state_map, const TypeDeclarationSymbol& next_decl,
+    bool along_protocols)
 {
     for (auto& [name, state] : state_map) {
         auto next_state = next_state_map.find(name);
@@ -686,6 +697,7 @@ static ClashResolveKind has_horizontal_members_clashes(ClashingStateMap state_ma
         ClashResolveKind clashResolveKind =
             state.has_horizontal_clashes(decl, next_state->second, next_decl, along_protocols);
         if (clashResolveKind == ClashResolveKind::Hidden) {
+            print_horizontal_members_conflict_warning(decl, name, next_decl, along_protocols);
             return ClashResolveKind::Hidden;
         }
     }
@@ -710,16 +722,13 @@ static bool fix_all_horizontal_clashes(
         return true;
     }
     // Put if absent and get from cache
-    const ClashingStateMap decl_state_map = get_decl_state(decl, decl_states_map);
-    const ClashingStateMap protocol_state_map = get_decl_state(protocol, decl_states_map);
+    const ClashingStateMap& decl_state_map = get_decl_state(decl, decl_states_map);
+    const ClashingStateMap& protocol_state_map = get_decl_state(protocol, decl_states_map);
 
     ClashResolveKind resolveKind =
         has_horizontal_members_clashes(decl_state_map, decl, protocol_state_map, protocol, along_protocols);
 
-    if (resolveKind == ClashResolveKind::Hidden) {
-        return true;
-    }
-    return false;
+    return (resolveKind == ClashResolveKind::Hidden);
 }
 
 static void fix_horizontal_clashes(TypeDeclarationSymbol& decl) noexcept
