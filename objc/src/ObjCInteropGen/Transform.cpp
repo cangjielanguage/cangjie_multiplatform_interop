@@ -469,19 +469,19 @@ static void print_horizontal_conflict_warning(const TypeDeclarationSymbol& clazz
 }
 
 [[nodiscard]] static bool fix_horizontal_mutability_clashes(
-    const TypeDeclarationSymbol& clazz, const TypeDeclarationSymbol& protocol)
+    const TypeDeclarationSymbol& decl, const TypeDeclarationSymbol& protocol)
 {
-    assert(clazz.is(NamedTypeSymbol::Kind::Interface));
+    assert(decl.is(NamedTypeSymbol::Kind::Interface) || decl.is(NamedTypeSymbol::Kind::Protocol));
     assert(protocol.is(NamedTypeSymbol::Kind::Protocol));
     auto clash = false;
-    for (const auto& c_m : clazz.members()) {
+    for (const auto& c_m : decl.members()) {
         if (c_m.is_property()) {
             const auto& name = c_m.name();
             auto read_only = c_m.is_readonly();
             for (const auto& p_m : protocol.members()) {
                 if (p_m.is_property() && p_m.name() == name && p_m.is_readonly() != read_only) {
                     clash = true;
-                    print_horizontal_conflict_warning(clazz, c_m, protocol, "mutability");
+                    print_horizontal_conflict_warning(decl, c_m, protocol, "mutability");
                 }
             }
         }
@@ -520,7 +520,7 @@ static void print_horizontal_conflict_warning(const TypeDeclarationSymbol& clazz
 [[nodiscard]] static bool fix_horizontal_clashes_shallow(
     const TypeDeclarationSymbol& decl, const TypeDeclarationSymbol& protocol)
 {
-    auto clash = decl.is(NamedTypeSymbol::Kind::Interface) && fix_horizontal_mutability_clashes(decl, protocol);
+    auto clash = fix_horizontal_mutability_clashes(decl, protocol);
     if (fix_horizontal_optionality_clashes(decl, protocol)) {
         clash = true;
     }
