@@ -40,13 +40,14 @@ public class ObjCBlock<F> {
     }
     ~init() {
         unsafe {
-            objCRelease(NativeObjCId(this.ptr))
             if (cangjieOwnedPtr) {
-                // if we own the pointer, we need to decrement counter and
-                // potentially free the structure
-                // but dispose callback already does both of those things
+                // if we own the pointer, we need to decrement counter
                 cangjieBlockDispose(this.ptr)
-                // we cannot just free it here, because there may still be users in Objective-C
+                // and free our ABI pointer (others have their own copies)
+                LibC.free(this.ptr)
+                // no need to objCRelease here, because Cangjie owned blocks are allocated on stack from ObjC perspective
+            } else {
+                objCRelease(NativeObjCId(this.ptr)) // cjlint-ignore !FFI.C.7
             }
         }
     }
